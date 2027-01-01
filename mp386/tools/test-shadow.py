@@ -109,6 +109,159 @@ def prepare(image):
                 unwritable_boundary_still_limited_KiB=16256)
 
 
+def vga(image):
+    m = configured(image)
+    m.cpu.mem_write(0x9F01E, b'\x01')
+    original = dict(m.maps)
+    invoke(m, 'mp_vga_shadow')
+    assert m.maps == original and m.ti[6] == 0
+    m.cpu.mem_write(0x9E061, b'\x03')
+    m.cpu.mem_write(0xC0002, b'\x80')
+    invoke(m, 'mp_vga_shadow')
+    assert m.maps == original and m.ti[6] == 0
+    for pages in (1, 2):
+        size = pages*16384
+        rom = bytearray(range(256))*(size//256)
+        rom[:3] = bytes([0x55, 0xAA, size//512])
+        rom[-1] = (rom[-1]-sum(rom)) & 255
+        m.cpu.mem_write(0xC0000, bytes(rom))
+        invoke(m, 'mp_vga_shadow')
+        assert m.cpu.mem_read(0x9F003, 1) == b'\x01'
+        assert m.ram_banks[0, 0][0xB0000:0xB0000+size] == rom
+        assert all(m.ti[i*256+6] == (2 if pages == 1 else 10) and m.ti[i*256+7] == 0 for i in range(3))
+        assert all(m.shadow_route(0xC0000+i*16384) == ((0,0,0xB0000+i*16384),2) for i in range(pages))
+        assert m.ram_key(0xC0000+size) is None and m.ram_key(0xE0000) is None
+        m.cpu.mem_write(0x50C, b'\x03\x00')
+        m.cpu.reg_write(x.UC_X86_REG_DS,0)
+        invoke(m, 'mp_memory_shadow_cleanup')
+        assert m.maps == original and all(m.ti[i*256+6] == 0 for i in range(3))
+    # Readback of MCU6 alone does not prove the CPU sees the copied RAM.
+    route = m.shadow_route
+    m.shadow_route = lambda addr: (None,0) if 0xC4000 <= addr < 0xC8000 else route(addr)
+    m.raw_mem_write(0xC0000,bytes(rom))
+    invoke(m, 'mp_vga_shadow')
+    assert m.maps == original and m.cpu.mem_read(0x9F003,1) == b'\x00'
+    assert m.ram_banks[0,0][0xB0000:0xB8000] == rom
+    m.shadow_route = route
+    class BadRAM(bytearray):
+        def __setitem__(self, index, value):
+            super().__setitem__(index, value ^ (index == 0xB7123))
+    m.ram_banks[0, 0] = BadRAM(m.ram_banks[0, 0])
+    invoke(m, 'mp_vga_shadow')
+    assert m.maps == original and m.cpu.mem_read(0x9F003,1) == b'\x00'
+    assert all(m.ti[i*256+6] == m.ti[i*256+7] == 0 for i in range(3))
+    # Reject cleanup writes after a real mapping change, including the
+    # successful proof and a failed second-page alias check.
+    class Stuck(dict):
+        def __setitem__(self, key, value):
+            if key != target or value != restored:
+                super().__setitem__(key, value)
+
+    for target, restored, reject_alias in (
+            ((0, False, 0x20), 0x8020, False), ((0, False, 0x20), 0x8020, True),
+            (0x106, 0, True), (0x107, 0, False),
+            ((0, False, 0x30), 0, True), ((0, False, 0x38), 0, False)):
+        m = configured(image)
+        m.cpu.mem_write(0x9F01E, b'\x01')
+        m.cpu.mem_write(0x9E061, b'\x03')
+        m.cpu.mem_write(0xC0000, bytes(rom))
+        route = m.shadow_route
+        if reject_alias:
+            m.shadow_route = lambda addr: (None,0) if 0xC4000 <= addr < 0xC8000 else route(addr)
+        m.maps, m.ti = Stuck(m.maps), Stuck(m.ti)
+        memory.window(m, m.symbol('mp_vga_shadow'), m.symbol('mp_memory_failed'),
+                      ((x.UC_X86_REG_SS, 0), (x.UC_X86_REG_SP, 0x6FFE),
+                       (x.UC_X86_REG_FS, 0x9E00)))
+        assert m.cpu.mem_read(0x9F003, 1) == b'\x00'
+        assert (m.ti if isinstance(target, int) else m.maps)[target] != restored
+    return dict(vga_kib=[16,32], rollback=True, warm_cleanup=True, rejected_cleanup=6)
+
+
+def upgrade_boot(image):
+    """Exercise the real Setup save, reset and POST with a synthetic DRx2."""
+    setup = importlib.import_module('test-setup-controls')
+    seed = setup.cache.configured(image)
+    seed.cpu.mem_write(0x40E, struct.pack('<H', 0x9E00))
+    seed.cpu.mem_write(0x413, struct.pack('<H', 632))
+    setup.invoke(seed, 'setup_defaults')
+    setup.invoke(seed, 'settings_save')
+    setup.saved_chipset_patch(image, seed, {0: 1})
+    down, right, enter = [0xE0, 0x50], [0xE0, 0x4D], [28]
+    menu = down*4+enter+down+enter+down*4
+    edit_cpu = down+right+down+right
+    cases = []
+    class StuckC6(dict):
+        def __setitem__(self, index, value):
+            if index != 0xC6 or value:
+                super().__setitem__(index, value)
+
+    def boot(name, old, device, shadows, options, keys=None):
+        m = port.machine(image, cache=True, drx2=device is not None)
+        if device is not None:
+            m.cyrix = (StuckC6 if name == 'fault' else dict)({0xFE: device})
+        m.cmos[:], m.nvram[:] = old.cmos, old.nvram
+        m.script_after_post = []
+        opened, choices, before = [], [], []
+        supported = device == 7
+        label = ('Disabled' if options & 1 else 'Enabled') if supported else (
+            'Not present' if device is None else 'Disabled')
+        early = 0xF0000+m.symbol('post_early_setup')
+        prompt = 0xF0000+m.symbol('.input','setup_main')
+        finish = 0xF0000+m.symbol('option_rom_discovery')
+        def observe(mm, address):
+            if address == early:
+                if keys and not opened:
+                    opened.append(True)
+                    mm.pending.extend((0xE0,0x53))
+                    mm.script = keys+[0x44,28]
+                    mm.post_script_armed = True
+                elif not keys or mm.reset_count:
+                    before.append(mm.text(3,24,12).strip())
+            if address == prompt and mm.cpu.mem_read(mm.base+0x278,1)[0] == 2:
+                choices.append(tuple(mm.text(i,48,12).strip() for i in (11,12)))
+            if address != finish:
+                return
+            assert mm.reset_count == int(bool(keys))
+            assert mm.nvram[0x217] == shadows and mm.nvram[0x22A] == options
+            assert ('Cx486DRx2' in mm.text(2,24,35)) == supported, mm.text(2,0,70)
+            assert before and before[0] == label, (name,before,label)
+            assert mm.text(3,24,12).strip() == label, mm.text(3,0,70)
+            if supported:
+                off = options & 1 or name == 'fault'
+                assert mm.cyrix[0xC0] == (0 if off else 19)
+                assert mm.cyrix[0xC3] == (8 if options & 2 else 0)
+                assert mm.cyrix[0xC6] == (15 if off else 0)
+                assert mm.cpu.reg_read(x.UC_X86_REG_CR0) & 0x60000000 == (0x40000000 if off else 0)
+            elif device is None:
+                assert not getattr(mm,'cpu_probe_io',[])
+            else:
+                assert 0xC3 not in mm.cyrix and mm.cyrix[0xC6] == 15
+            assert mm.ti[6] == (10 if shadows & 2 else 0)
+            assert mm.ti[7] == (0xAA00 if shadows & 1 else 0)
+            for row, bit in ((16,2),(17,1)):
+                assert mm.text(row,24,24).startswith('Shadowed' if shadows & bit else 'Not shadowed')
+            cases.append(name)
+        m.code_observer = observe
+        m.boot(count=5000000)
+        assert m.booted and cases[-1] == name
+        if keys:
+            assert choices[0] == ('Enabled','Disabled'), choices
+            if supported:
+                assert choices[-1] == ('Disabled','Enabled'), choices
+            else:
+                assert set(choices) == {choices[0]}
+        print('PASS', name, flush=True)
+        return m
+
+    for name,device in [('default',7),('fault',7),('other',5),('386',None)]:
+        boot(name,seed,device,1,0,None if device == 7 else menu+down+edit_cpu)
+    for shadows in (3,2):
+        keys = menu+([] if shadows == 3 else right)+down+right+edit_cpu
+        saved = boot('save'+str(shadows),seed,7,shadows,3,keys)
+        boot('cold'+str(shadows),saved,7,shadows,3)
+    return cases
+
+
 def failures(image):
     results = []
     for fault in ('no-holdoff', 'wrong-F-map', 'competing-aperture', 'pattern', 'copy'):
@@ -158,7 +311,8 @@ def boots(image):
                 assert mm.ram_banks[0, 1][0x80000:0x80004] == b'KEEP'
                 preserved.append(True)
             if address == 0xF0000+mm.symbol('option_rom_discovery'):
-                assert 'Shadowed' in mm.text(16, 24, 40)
+                assert 'Not shadowed' in mm.text(16, 24, 40)
+                assert 'Shadowed' in mm.text(17, 24, 40)
                 rendered.append(True)
         m.code_observer = post_status
         m.boot(count=100000000)
@@ -186,9 +340,9 @@ def boots(image):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=PORT/'build/oem-shadow/baios-mp386.bin')
-    parser.add_argument('--case', choices=('records', 'prepare', 'failures', 'boot'), required=True)
+    parser.add_argument('--case', choices=('upgrade', 'vga', 'records', 'prepare', 'failures', 'boot'), required=True)
     args = parser.parse_args()
-    result = {'records': records, 'prepare': prepare, 'failures': failures, 'boot': boots}[args.case](args.image)
+    result = {'upgrade': upgrade_boot, 'vga': vga, 'records': records, 'prepare': prepare, 'failures': failures, 'boot': boots}[args.case](args.image)
     (args.image.parent/f'shadow-{args.case}.json').write_text(json.dumps(result, indent=2)+'\n')
     print('PASS', args.case, json.dumps(result))
 

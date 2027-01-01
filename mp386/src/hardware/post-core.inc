@@ -24,6 +24,11 @@ post_ui_cache:
     mov si,mp_no_l1
     jne .l1_ready
     mov si,mp_l1_disabled
+    cmp byte [fs:HW_DRX2],0
+    je .l1_ready
+    test byte [fs:C_CHIP+MP_CPU_OPTIONS],MP_L1_OFF
+    jne .l1_ready
+    mov si,mp_l1_enabled
 .l1_ready:
     mov di,3*160+24*2
     mov bh,7
@@ -65,9 +70,15 @@ post_memory_banks:
     ret
 post_rom_state:
     xor ax,ax
+    cmp dx,0xC000
+    jne .system
+    cmp byte [fs:HW_VGA_SHADOW],1
+    jmp .check
+.system:
     cmp dx,0xF000
     jne .done
     cmp byte [fs:HW_F_SHADOW],2
+.check:
     jne .done
     mov ax,0x0101
 .done:
@@ -75,6 +86,7 @@ post_rom_state:
 mp_l1 db 'L1 cache',0
 mp_no_l1 db 'Not present',0
 mp_l1_disabled db 'Disabled',0
+mp_l1_enabled db 'Enabled',0
 mp_cache_disabled db 'Disabled',0
 mp_cache_size db '32 KB',0
 mp_cache_failed db 'Cache test failed',0

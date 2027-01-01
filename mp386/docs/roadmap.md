@@ -4,7 +4,7 @@ This roadmap owns MP386 port work. The root roadmap owns shared repository work.
 
 ## Active
 
-- **MP386-004: Restore OEM cold-memory prerequisites and investigate the 3Com stop.** The reported board stops at `11` with a 3C509B or 3C509TP but completes POST with the OEM BIOS. Restore the OEM DMA-disable, NMI/parity and PIT1 test/refresh ordering before destructive bank probing. Preserve later common AT setup and memory/cache mappings. Software checks must prove the prerequisites before the first seed access and bound PIT failures. Confirming the 3Com result still requires hardware that is currently unavailable.
+No task is active.
 
 ## Planned next
 
@@ -12,7 +12,7 @@ No task is planned next.
 
 ## Planned later
 
-No task is planned later.
+- **MP386-004: Investigate the 3Com startup stop.** The 3C509B or 3C509TP can stop POST at `11` with either BIOS. Preserve the restored DMA, parity and refresh sequence. Further diagnosis needs an affected board.
 
 ## Accepted residual risk
 
@@ -23,6 +23,8 @@ No task is planned later.
 No task is declined.
 
 ## Completed
+
+- **MP386-005: Support Cyrix Cx486DRx2 upgrades and VGA ROM shadowing.** Provide L1 cache and CPU pipelining controls for the detected upgrade. Show the L1 selection during POST. Save the independent VGA shadow selection and verify the mapping before reporting it.
 
 - **MP386-003: Correct legacy IDE initialization and DOS A20 handoff.** Initialize Auto CHS disks at detection and after channel reset through the shared owner. Keep Presario's duplicate aligned. Release the Mitsubishi A20 override before boot so HIMEM can control the keyboard-controller gate. Keep both fixes covered by cold/warm boot checks and verify the other ports' shared paths.
 

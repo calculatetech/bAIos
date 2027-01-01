@@ -25,4 +25,4 @@ if __name__ == '__main__':
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(dict(port='mp386', scenarios=[
         dict(id='preservation', status='pass', evidence=results,
-             applicability='Native switch policy; no new L1, WB or geometry interface')]), indent=2)+'\n')
+             applicability='Native 386 external cache switch policy and geometry')]), indent=2)+'\n')

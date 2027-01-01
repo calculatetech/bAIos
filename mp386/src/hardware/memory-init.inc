@@ -1297,8 +1297,7 @@ mp_memory_scratch_teardown_end:
     ret
 
 ; OEM09AC/0A73 readMCU0 once and replicate its masked6/7 fields.
-; Adaptation: generated maps never shadowoptionROMs; all30..37 entries areclear,
-; avoiding the original conditional30/31 retain exception for a preexistingROMmap.
+; Rebuild VGA shadow after video initialization, including on warm resets.
 mp_memory_shadow_cleanup:
     mov dx,7
     mp_mcu_read
@@ -1331,7 +1330,7 @@ mp_memory_shadow_cleanup:
     jb .clear_controller
     mov dx,6
     mp_mcu_read
-    and ax,0x000F
+    xor ax,ax                  ; Drop VGA read decode with the C000 maps.
     mov bx,ax
     xor si,si
 .clear_six:

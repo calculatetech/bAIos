@@ -77,6 +77,71 @@ def check(image):
         assert label == ('Disabled' if cyrix else 'Not present'),label
         rows[-1]['L1_display'] = label
 
+    for cyrix,device,fault,options in ((False,7,False,2),(True,5,False,2),(True,255,False,0),
+                                      (True,7,True,2),*((True,7,False,i) for i in range(4))):
+        u = machine(cyrix)
+        u.mem_write(0x9E073,bytes([options]))
+        u.reg_write(x.UC_X86_REG_FS,0x9E00)
+        u.reg_write(x.UC_X86_REG_CR0,0x60000010)
+        regs = dict(expected)
+        regs[0xFE] = device
+        selected, writes, operations = [], [], []
+        def legacy(cpu,address,size,d):
+            op = bytes(cpu.mem_read(address,size))
+            if op == b'\x66\x9d':
+                sp = cpu.reg_read(x.UC_X86_REG_SP)
+                flags = int.from_bytes(cpu.mem_read(sp,4),'little')
+                cpu.mem_write(sp,struct.pack('<I',flags & ~0x200000))
+            if op in (b'\x0f\x08',b'\x0f\x09'):
+                operations.append(op[-1])
+        def select(cpu,p,s,v,d):
+            assert s == 1 and p in (0x22,0x23)
+            assert not cpu.reg_read(x.UC_X86_REG_EFLAGS) & 0x200
+            if p == 0x22:
+                selected.append(v)
+            else:
+                writes.append((selected[-1],v))
+                operations.append(selected[-1])
+                if not fault or selected[-1] != 0xC6:
+                    regs[selected[-1]] = v
+        def read(cpu,p,s,d):
+            assert (p,s) == (0x23,1)
+            return regs[selected[-1]]
+        u.hook_add(UC_HOOK_CODE,legacy)
+        u.hook_add(UC_HOOK_INSN,select,None,1,0,x.UC_X86_INS_OUT)
+        u.hook_add(UC_HOOK_INSN,read,None,1,0,x.UC_X86_INS_IN)
+        def invoke(name):
+            u.reg_write(x.UC_X86_REG_SP,0x7FFE)
+            u.reg_write(x.UC_X86_REG_EFLAGS,0x202)
+            u.emu_start(0xF0000+listing.symbol(name),0xFFF00,count=5000)
+            assert u.reg_read(x.UC_X86_REG_IP) == 0xFF00
+            assert u.reg_read(x.UC_X86_REG_EFLAGS) & 0x200
+        invoke('mp_drx2_detect')
+        found = cyrix and device == 7
+        assert selected == ([0xFE] if cyrix else [])
+        assert not writes and not operations
+        if found:
+            invoke('board_cpu_detect_name')
+            assert bytes(u.mem_read(0xF0000+u.reg_read(x.UC_X86_REG_SI),16)) == b'Cyrix Cx486DRx2\0'
+        want = 'Enabled' if found and not options & 1 else 'Disabled' if cyrix else 'Not present'
+        invoke('post_ui_cache')
+        assert bytes(u.mem_read(0xB8000+3*160+24*2,24))[::2].decode().strip() == want
+        invoke('mp_drx2_enable')
+        if found:
+            values = {0xC6:15} if options & 1 else {0xC0:19}
+            values[0xC3] = 8 if options & 2 else 0
+            profile = [(i,values.get(i,0)) for i in range(0xC0,0xD0)]
+            assert writes == profile + ([(0xC3,0)]+expected if fault else [])
+            assert operations[:49] == [9]+[v for i,_ in profile for v in (8,i,8)]
+            assert fault or selected[-1] == 0xFE
+        else:
+            assert not writes and not operations
+        assert u.reg_read(x.UC_X86_REG_CR0) == (0x60000010 if not found else 0x40000010 if fault or options & 1 else 0x10)
+        invoke('post_ui_cache')
+        label = bytes(u.mem_read(0xB8000+3*160+24*2,24))[::2].decode().strip()
+        assert label == want,label
+        rows.append(dict(cyrix=cyrix,device=device,fault=fault,L1_display=label))
+
     for forced_absent, fitted in ((True,False),(True,True),(False,False),(False,True)):
         u, ports, x87 = machine(False), {0x21:0xFF, 0xA1:0}, []
         index, board = [0], {}

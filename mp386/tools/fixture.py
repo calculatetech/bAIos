@@ -19,16 +19,19 @@ setup = importlib.import_module('test-setup')
 
 
 class Tiger(setup.Setup):
-    def __init__(self, image, banks=(1, 1, 1, 1), wide=True, cache=False, controllers=None, dirty_maps=True, cache_bytes=32768):
+    def __init__(self, image, banks=(1, 1, 1, 1), wide=True, cache=False, controllers=None, dirty_maps=True, cache_bytes=32768, drx2=False):
         image = Path(image)
         self.listing = Listing(image.with_suffix('.lst'))
         self.symbol = functools.lru_cache(None)(self.listing.symbol)
         holdoff = (self.symbol('.cpu_holdoff_begin', 'startup'),
                    self.symbol('.cpu_holdoff_end', 'startup'))
+        upgrade = (self.symbol('mp_drx2_enable'), self.symbol('board_cpu_sl_query'))
         for line in self.listing.lines:
             if match := re.match(r'\s*\d+\s+([0-9A-F]{8})\s+[0-9A-F]', line):
                 if re.search(r'\binvd\b', line) and holdoff[0] <= int(match[1],16) < holdoff[1]:
                     continue  # Runtime guard still rejects INVD on this386 fixture.
+                if re.search(r'\b(?:wbinvd|invd)\b', line) and upgrade[0] <= int(match[1],16) < upgrade[1]:
+                    continue  # The same runtime guard covers the late DRx2-only path.
                 assert not re.search(r'\b(?:wbinvd|invd|bswap|rdtsc)\b', line), line
         from shared.tools.ram_proof import fixture_directory
         folder = fixture_directory(image,'fixture')
@@ -59,6 +62,7 @@ class Tiger(setup.Setup):
             for unit in range(len(self.controllers)):
                 for page in range(64):
                     self.maps[unit, False, page] = 0x8000+page
+        self.cyrix = {0xFE: 7} if drx2 else None
         self.wide = wide
         self.cache = cache
         self.cache_bytes = cache_bytes
@@ -147,7 +151,8 @@ class Tiger(setup.Setup):
         return bytes(raw)
 
     def port_in(self, cpu, port, size, unused):
-        if port==0x23:return 0xFF # No Cyrix indexed register device in this external386 model.
+        if port == 0x23:
+            return 0xFF if self.cyrix is None else self.cyrix.get(self.cpu_index, 0)
         if self.ti_stage:
             self.ti_trace[self.ti_stage].append(('in', port, size, None, cpu.reg_read(x.UC_X86_REG_IP)))
         if port == 0x41:
@@ -227,9 +232,14 @@ class Tiger(setup.Setup):
 
     def port_out(self, cpu, port, size, value, unused):
         if port in (0x22,0x23):
+            if self.cyrix is not None:
+                if port == 0x22:
+                    self.cpu_index = value
+                else:
+                    self.cyrix[self.cpu_index] = value
             if not hasattr(self,'cpu_probe_io'):self.cpu_probe_io=[]
             self.cpu_probe_io.append((port,size,value))
-            return # Writes to the absent CPU device cannot change mapper state.
+            return
         if port == 0x5A:
             self.control_index = value
             return
@@ -455,13 +465,14 @@ class Tiger(setup.Setup):
             self.cache_data[address % self.cache_bytes] = (address, value)
 
     def shadow_route(self, address):
-        shift = 8+2*((address-0xF0000)//16384)
-        if not any(self.ti[unit*256+7] >> shift & 3 for unit in range(len(self.controllers))):
+        reg = 6 if address < 0xE0000 else 7
+        shift = 2*((address >> 14) & 7)
+        if not any(self.ti[unit*256+reg] >> shift & 3 for unit in range(len(self.controllers))):
             return None, 0
         key = self.ram_key(address)
         if key is None:
             return None, 0
-        bits = self.ti[key[0]*256+7] >> shift & 3
+        bits = self.ti[key[0]*256+reg] >> shift & 3
         return key, bits
 
     def sync_system_rom(self):
@@ -524,6 +535,12 @@ class Tiger(setup.Setup):
             self.raw_mem_write(address, bytes(data))
             return
         if 0xA0000 <= address < 0x100000:
+            if self.map_programmed and 0xC0000 <= address and self.shadow_route(address)[1] & 2:
+                key = self.ram_key(address)
+                self.raw_mem_write(address, bytes(self.ram_banks[key[:2]][key[2]:key[2]+size]))
+                return
+            if self.map_programmed and 0xC0000 <= address < 0xC8000 and self.ti.get(6,0) & 0xA:
+                return  # Card ROM still decodes in the failed-shadow fixture.
             if self.map_programmed:
                 assert all(self.ram_key(address+i) is None for i in range(size)), ('RAM overlays ROM/video', hex(address))
             return
@@ -549,6 +566,12 @@ class Tiger(setup.Setup):
                 self.shadow_writes += 1
                 self.shadow_written.add(address+i)
                 self.cache_write(address+i, byte)
+            return
+        if self.map_programmed and 0xE0000 <= address < 0xE8000:
+            for i, byte in enumerate(value.to_bytes(size, 'little')):
+                key, bits = self.shadow_route(address+i)
+                assert key and bits & 1
+                self.ram_banks[key[:2]][key[2]] = byte
             return
         if 0xA0000 <= address < 0x100000 or address >= 0x2000000:
             return
@@ -594,7 +617,9 @@ class Tiger(setup.Setup):
         data = bytes(cpu.mem_read(address, size))
         if data == b'\x9f' and bytes(cpu.mem_read(address-2, 2)) == b'\xf6\xf3':
             flags = cpu.reg_read(x.UC_X86_REG_EFLAGS)
-            cpu.reg_write(x.UC_X86_REG_EFLAGS, (flags & ~0xD5) | 4)
+            cpu.reg_write(x.UC_X86_REG_EFLAGS, (flags & ~0xD5) | (4 if self.cyrix is None else 0))
+        if self.cyrix is not None and data in (b'\x0f\x08', b'\x0f\x09'):
+            return
         assert not data.startswith((b'\x0f\x08', b'\x0f\x09', b'\x0f\x31')), ('486 instruction', hex(address), data.hex())
         if data[:2] == b'\x0f\xa2':
             raise AssertionError('CPUID executed on386 fixture')

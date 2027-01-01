@@ -37,6 +37,12 @@ chipset_ui_editable:
     imul bx,CHIP_FIELD_SIZE
     add si,bx
     movzx bx,byte [cs:si+2]
+    cmp bx,MP_CPU_OPTIONS
+    jne .bank
+    cmp byte [fs:HW_DRX2],0
+    je .bad
+    jmp .good
+.bank:
     cmp bx,7
     jb .good
     sub bx,7

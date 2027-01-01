@@ -74,6 +74,11 @@ chipset_settings_load_raw:
     mov si,C_CHIP
     call chipset_valid
     jc .bad
+    ; Import the standalone VGA flag from 0.12.0 before the next full Save.
+    cmp byte [fs:C_CHIP+20],1
+    jne .done
+    or byte [fs:C_CHIP+MP_SHADOW_OPTIONS],2
+    mov byte [fs:C_CHIP+20],0
     jmp .done
 .legacy:
     mov al,0x69
@@ -279,8 +284,9 @@ mp_chip_default:
     dw 0x10E4,0x10E4,0x16E4,0x16E4,0x16E4,0x16E4
     times CHIP_SIZE-($-mp_chip_default) db 0
 mp_chip_allowed:
-    db 1,1,0xEF,7,0x3F,3,0x70
+    db 1,3,0xEF,7,0x3F,3,0x70
     times 6 db 0xFF,0x1F
+    db MP_L1_OFF | MP_PIPELINE,1
     times CHIP_SIZE-($-mp_chip_allowed) db 0
 
 %define chipset_ui_draw mp_chipset_fields_draw
@@ -290,10 +296,10 @@ chipset_ui_draw:
     call mp_chipset_fields_draw
     cmp byte [fs:U_CHIP_SCREEN],2
     jne .done
-    ui_text 12,UI_LABEL_COL,mp_page_mode,7
-    ui_text 12,UI_VALUE_COL,mp_board_controlled,8
-    ui_text 13,UI_LABEL_COL,mp_interleave,7
+    ui_text 13,UI_LABEL_COL,mp_page_mode,7
     ui_text 13,UI_VALUE_COL,mp_board_controlled,8
+    ui_text 14,UI_LABEL_COL,mp_interleave,7
+    ui_text 14,UI_VALUE_COL,mp_board_controlled,8
 .done:
     ret
 %include "hardware/chipset-data.inc"

@@ -36,6 +36,7 @@
 %macro BOARD_CACHE_FINISH 0
     call chipset_late_cache
     call BOARD_LATE_MEMORY_POLICY
+    call mp_drx2_enable
 %endmacro
 %define BOARD_CACHE_RESET warm_reset
 %define POST_PORT 0x80
@@ -72,6 +73,12 @@
 %define MP_MEMORY_SCRATCH 0x0500
 %define MP_MEMORY_MAGIC 0x5833504D
 %define HW_BANK_CODES 0x1000
+%define HW_DRX2 0x1002          ; 0 absent, 1 identified, 2 enabled
+%define HW_VGA_SHADOW 0x1003
+%define MP_SHADOW_OPTIONS 1     ; bit 0 system, bit 1 VGA
+%define MP_CPU_OPTIONS 19       ; Old records have zero here: L1 on, pipeline off.
+%define MP_L1_OFF 1
+%define MP_PIPELINE 2
 %define HW_BANK_COUNTS 0x1010
 %define HW_MCU_COUNT 0x101C
 %define HW_F_SHADOW 0x101E
