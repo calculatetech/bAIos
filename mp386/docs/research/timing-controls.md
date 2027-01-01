@@ -2,7 +2,7 @@
 
 The working Mitsubishi memory mapper is authoritative for controller discovery, bank capacity, interleave and page maps. MR BIOS V010B302 supplies names, display units and normal-write masks for timing fields. Its cold memory mapper does not support this board's expansion card and is not used.
 
-The native MR Setup decoder establishes 30 field descriptors. Fourteen describe the same seven bank timing fields in two groups. bAIos applies those fields separately to all six Mitsubishi banks. Together with ten bus/DMA fields, four common memory fields and system-ROM shadow, Setup has 57 chipset controls. Fast Boot is a separate control on Boot. Page Mode and RAM Interleave are automatic information fields. L2 cache has no software enable control.
+The native MR Setup decoder establishes 30 field descriptors. Fourteen describe the same seven bank timing fields in two groups. bAIos applies those fields separately to all six Mitsubishi banks. Together with ten bus/DMA fields, four common memory fields and two ROM shadow controls, Setup has 60 chipset controls including the two DRx2 options. Fast Boot is a separate control on Boot. Page Mode and RAM Interleave are automatic information fields. L2 cache has no software enable control.
 
 ## Hardware writes and defaults
 
@@ -55,9 +55,9 @@ CLK2 is the memory timing unit named by the native Setup. A bank's upper E000 bi
 
 ## Configuration ownership
 
-Logical configuration40..7F uses Mitsubishi NVRAM0200..023F through the complete OEM port48 protocol. The timing record uses logical69..7F, which maps to0229..023F. Its signature is D3, followed by a checksum and 21 data bytes. The in-memory policy has24 bytes; the last three bytes remain zero. No timing-record write reaches OEM memory records0240..02FF.
+The shared NV6 writer stores the 24-byte chipset policy in the extended settings payload. Logical indices 40h through 7Fh use Mitsubishi NVRAM 0200h through 023Fh. Index 69h holds the recovery marker. The legacy D3 record remains readable. Writes leave the OEM records at 0240h through 02FFh intact.
 
-Fast Boot occupies policy byte0, system shadow byte1, ATU801 bytes2-3, ATU802 byte4 and common MCU timing bytes5-6. Bytes7-18 hold the six bank timing words. The remaining bytes are reserved. Validate every permitted bit, select safe signature D2 before a write, and verify all data. Only the board completion hook after the entire shared Save verifies can publish and verify D3. Failure retains D2. A missing or safe-selected record loads defaults.
+Byte 0 holds Fast Boot. Byte 1 holds system shadow in bit 0 and VGA shadow in bit 1. ATU801 uses bytes 2 and 3, ATU802 uses byte 4 and common MCU timings use bytes 5 and 6. Bytes 7 through 18 hold the six bank timing words. Byte 19 holds L1 disable in bit 0 and CPU pipelining in bit 1. The NV6 loader moves the 0.12.0 VGA flag from byte 20 into byte 1. A full save writes the new layout.
 
 CMOS36 marker AB describes an unfinished timing trial. It is armed before timing application and retired after the final summary. If it survives an external reset, the adapter takes complete cold initialization before retained warm RAM access, selects D2 without changing the stored payload, then uses the shared RAM-marker normalizer. It creates no RAM failure notice or retry. Deliberate warm reset restores target timing/cache prerequisites and retires only the ordinary trial. Actual measured RAM failure retains the shared retry markers and limit. D2 remains selected through Discard, rejected Save and POST completion; only a verified whole Save releases it.
 

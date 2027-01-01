@@ -368,6 +368,7 @@ startup:
     jc keyboard_runtime_failed
     call mitsubishi_cache_off_initialize
     call mp_shadow_prepare
+    call mp_drx2_detect
     mov byte [0x400+KB_POST_STATE],1
     mov al,0xFC
     out 0x21,al

@@ -279,6 +279,28 @@
       ]
     },
     {
+      "id": "shadow-upgrade",
+      "argv": [
+        "python",
+        "mp386/tools/test-shadow.py",
+        "--image",
+        "mp386/build/baios-mp386.bin",
+        "--case",
+        "upgrade"
+      ]
+    },
+    {
+      "id": "shadow-vga",
+      "argv": [
+        "python",
+        "mp386/tools/test-shadow.py",
+        "--image",
+        "mp386/build/baios-mp386.bin",
+        "--case",
+        "vga"
+      ]
+    },
+    {
       "id": "shadow-boot",
       "argv": [
         "python",

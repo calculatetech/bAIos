@@ -61,6 +61,10 @@ def check(image):
     assert m.ti == before and m.maps == maps, 'Defaults changed working hardware'
     requested = bytearray(defaults)
     requested[0] = 1
+    assert defaults[19] == 0
+    requested[19] = 3
+    assert defaults[1] == 1
+    requested[1] = 3
     requested[2:7] = bytes((0x6B, 3, 0x2A, 2, 0x30))
     for bank in range(6):
         struct.pack_into('<H', requested, 7+bank*2, (bank*0x123+0x57) & 0x1FFF)
@@ -96,6 +100,17 @@ def check(image):
     m.cpu.mem_write(m.base+0x60, bytes(24))
     invoke(m, 'chipset_settings_load')
     assert bytes(m.cpu.mem_read(m.base+0x60, 24)) == requested
+    assert m.nvram[0x217] == 3 and m.nvram[0x22B] == 0
+    # A cold reload has no draft or live policy to fall back on.
+    cold = cache.configured(image)
+    cold.cpu.mem_write(0x40E,struct.pack('<H',cold.base >> 4))
+    cold.cmos[:], cold.nvram[:] = bytes(m.cmos), saved
+    invoke(cold, 'settings_load')
+    assert bytes(cold.cpu.mem_read(cold.base+0x60,24)) == requested
+    cold.nvram[0x217], cold.nvram[0x22B] = 1, 1
+    cold.cmos[0x35] = (cold.cmos[0x35]+1)&255
+    invoke(cold, 'chipset_settings_load')
+    assert bytes(cold.cpu.mem_read(cold.base+0x60,24)) == requested
     m.nvram[0x216] ^= 1
     invoke(m, 'chipset_settings_load')
     assert bytes(m.cpu.mem_read(m.base+0x60, 24)) == defaults
@@ -128,13 +143,24 @@ def check(image):
     for group,offset in zip(groups[2:],(8,10,12,14,16,18)):
         assert m.cpu.mem_read(0xF0000+group+2,1) == bytes((offset,))
     checked = 0
+    assert counts[1] == 8
+    for present in (0,1):
+        m.cpu.mem_write(m.base+0x1002,bytes([present]))
+        m.cpu.mem_write(m.base+0x278,bytes([2]))
+        for field in (6,7):
+            invoke(m,'chipset_ui_editable',CX=field)
+            assert bool(m.cpu.reg_read(x.UC_X86_REG_EFLAGS)&1) == (not present)
     for screen, (pointer, count) in enumerate(zip(groups, counts), 1):
         m.cpu.mem_write(m.base+0x278, bytes((screen,)))
         for field in range(count):
             m.cpu.mem_write(m.base+0xF7, bytes((field,)))
             label, offset, shift, mask, size, values, h1, h2, flip = struct.unpack(
                 '<HBBBHHHHB', m.cpu.mem_read(0xF0000+pointer+field*14, 14))
-            assert 'Cache' not in text(m, label), 'Cache option remained in Setup'
+            if offset == 19:
+                assert (screen,field,text(m,label),shift,flip) in (
+                    (2,6,'Internal CPU Cache',0,1),(2,7,'CPU Pipelining',1,0))
+            else:
+                assert 'Cache' not in text(m,label), 'External cache belongs to the switch'
             invoke(m, 'chipset_ui_parameters')
             choices = m.cpu.reg_read(x.UC_X86_REG_SI)
             pointers = struct.unpack('<'+'H'*size, m.cpu.mem_read(0xF0000+choices, size*2))
@@ -158,8 +184,11 @@ def check(image):
         for field in range(count):
             assert m.text(5+field, 24, 24).strip(), (screen, field)
         if screen == 2:
-            assert 'Page Mode' in m.text(12,24,24)
-            assert 'RAM Interleave' in m.text(13,24,24)
+            assert 'VGA ROM Shadow' in m.text(10,24,24)
+            assert 'Internal CPU Cache' in m.text(11,24,24)
+            assert 'CPU Pipelining' in m.text(12,24,24)
+            assert 'Page Mode' in m.text(13,24,24)
+            assert 'RAM Interleave' in m.text(14,24,24)
     # Empty banks cannot be edited, and they do not affect the live timing map.
     m.cpu.mem_write(m.base+0x1014, b'\0\0')
     m.cpu.mem_write(m.base+0x278, b'\x05')
@@ -212,7 +241,7 @@ def check(image):
     assert m.nvram[0x229] == 0xD2, 'Failed save released safe selection'
     return dict(fields=checked, defaults_unchanged=True, writes_preserve_maps_geometry=True,
                 saved_and_loaded=True, bad_records_rejected=True, sorted_unique_choices=True,
-                switches=True, cache_option_removed=True, standard_boot_and_fast_boot=True), seed
+                switches=True, external_cache_switch_only=True, standard_boot_and_fast_boot=True), seed
 
 
 def saved_chipset_patch(image, target, updates):

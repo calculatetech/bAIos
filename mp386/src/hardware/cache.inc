@@ -123,6 +123,7 @@ mp_cache_record_write:
     jmp bp
 
 mp_memory_finish:
+    call mp_vga_shadow
     call mp_shadow_activate
     jmp mp_cache_enable
 mp_cache_enable:

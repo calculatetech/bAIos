@@ -1,7 +1,18 @@
 %include "pc/cpu.inc"
 %include "pc/smm.inc"
 board_cpu_detect_name:
+    pushf
+    cmp byte [fs:HW_DRX2],0
+    je .generic
+    mov si,mp_drx2_name
+    popf
+    ret
+.generic:
+    popf
     jmp cpu_detect_sl_name
+mp_drx2_name db 'Cyrix Cx486DRx2',0
+
+%include "hardware/drx2.inc"
 
 board_cpu_sl_query:
     call cpu_detect_sl

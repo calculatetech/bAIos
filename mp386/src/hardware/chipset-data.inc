@@ -69,7 +69,10 @@ mp_write_timing_descriptor:
     mp_reverse_field mp_write_timing,6,5,1,2,mp_mid_end,mp_write_timing_help1,mp_write_timing_help2
 mp_address_edge_descriptor:
     mp_reverse_field mp_address_edge,6,4,1,2,mp_values_address_edge,mp_address_edge_help1,mp_address_edge_help2
-    chipset_field mp_shadow,1,0,1,2,mp_values_shadow,mp_shadow_help1,mp_shadow_help2
+    chipset_field mp_shadow,MP_SHADOW_OPTIONS,0,1,2,mp_values_shadow,mp_shadow_help1,mp_shadow_help2
+    chipset_field mp_vga_rom,MP_SHADOW_OPTIONS,1,1,2,mp_values_shadow,mp_vga_help1,mp_vga_help2
+    mp_reverse_field mp_cpu_cache,MP_CPU_OPTIONS,0,1,2,mp_cache_choices,mp_cpu_cache_help1,mp_cpu_cache_help2
+    chipset_field mp_pipeline,MP_CPU_OPTIONS,1,1,2,mp_values_posted,mp_pipeline_help1,mp_pipeline_help2
 mp_chip_group_6:
     chipset_field mp_bank0_casras,8,3,3,4,mp_clk2_4,mp_bank0_casras_help1,mp_bank0_casras_help2
     chipset_field mp_bank0_colsetup,8,2,1,2,mp_clk2_2,mp_bank0_colsetup_help1,mp_bank0_colsetup_help2
@@ -90,7 +93,7 @@ mp_chip_group_7:
 CHIP_GROUP_COUNT equ 8
 ; Navigation follows hardware grouping; option values retain their sorted order.
 chipset_groups dw mp_chip_group_0,mp_chip_group_5,mp_chip_group_6,mp_chip_group_7,mp_chip_group_1,mp_chip_group_2,mp_chip_group_3,mp_chip_group_4
-chipset_group_counts db 10,5,7,7,7,7,7,7
+chipset_group_counts db 10,8,7,7,7,7,7,7
 chipset_group_titles dw mp_chip_title_0,mp_chip_title_5,mp_chip_title_6,mp_chip_title_7,mp_chip_title_1,mp_chip_title_2,mp_chip_title_3,mp_chip_title_4
 chipset_group_help:
     dw mp_chip_title_0,mp_chip_help1,mp_chip_help2
@@ -120,7 +123,7 @@ chipset_views:
     db 0,7
     dw mp_chip_rows,mp_chip_headers
     dw mp_chip_title_5
-    db 0,5
+    db 0,8
     dw mp_chip_rows,mp_chip_headers
     dw mp_chip_title_6
     db 0,7
@@ -146,6 +149,14 @@ mp_values_refresh dw mp_values_refresh_0,mp_values_refresh_1,mp_values_refresh_2
 mp_values_address_edge dw mp_values_address_edge_0,mp_values_address_edge_1
     dw mp_values_address_edge_1,mp_values_address_edge_0
 mp_values_shadow dw mp_values_shadow_0,mp_values_shadow_1
+mp_cache_choices dw mp_values_posted_1,mp_values_posted_0
+    dw mp_values_posted_0,mp_values_posted_1
+mp_cpu_cache db 'Internal CPU Cache',0
+mp_cpu_cache_help1 db 'Speeds up memory access on the Cyrix DRx2.',0
+mp_cpu_cache_help2 db 'Leave enabled unless troubleshooting.',0
+mp_pipeline db 'CPU Pipelining',0
+mp_pipeline_help1 db 'Lets the DRx2 start the next bus access sooner.',0
+mp_pipeline_help2 db 'Leave disabled if Windows has trouble starting.',0
 mp_clk2_4 dw mp_clk2_4_0,mp_clk2_4_1,mp_clk2_4_2,mp_clk2_4_3
 mp_clk2_2 dw mp_clk2_2_0,mp_clk2_2_1
 mp_clk2_8 dw mp_clk2_8_0,mp_clk2_8_1,mp_clk2_8_2,mp_clk2_8_3,mp_clk2_8_4,mp_clk2_8_5,mp_clk2_8_6,mp_clk2_8_7
@@ -218,6 +229,11 @@ mp_address_edge_help1:
     ui_string 'Choose the clock edge used for the RAM address.', mp_address_edge_help1
 mp_address_edge_help2:
     ui_string 'Default Rise. Changing it can cause RAM errors.', mp_address_edge_help2
+mp_vga_rom db 'VGA ROM Shadow',0
+mp_vga_help1:
+    ui_string 'Copy the video BIOS to RAM for faster access.', mp_vga_help1
+mp_vga_help2:
+    ui_string 'Disable if the display becomes unstable.', mp_vga_help2
 mp_shadow db 'System ROM Shadow',0
 mp_shadow_help1:
     ui_string 'Copy the system BIOS to RAM for faster access.', mp_shadow_help1
